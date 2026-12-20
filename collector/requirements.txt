@@ -1,0 +1,4 @@
+tinytuya==1.22.0
+tuya-device-sharing-sdk==0.2.15
+cryptography==51.0.1
+segno==1.6.6

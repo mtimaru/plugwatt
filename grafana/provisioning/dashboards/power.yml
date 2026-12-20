@@ -1,0 +1,7 @@
+apiVersion: 1
+providers:
+  - name: power
+    type: file
+    allowUiUpdates: true
+    options:
+      path: /dashboards

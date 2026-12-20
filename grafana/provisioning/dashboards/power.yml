@@ -1,6 +1,6 @@
 apiVersion: 1
 providers:
-  - name: power
+  - name: plugwatt
     type: file
     allowUiUpdates: true
     options:

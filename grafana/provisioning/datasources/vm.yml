@@ -6,6 +6,10 @@ datasources:
     access: proxy
     url: $VM_DATASOURCE_URL
     isDefault: true
+    basicAuth: true
+    basicAuthUser: plugwatt
+    secureJsonData:
+      basicAuthPassword: $VM_PASSWORD
     jsonData:
       timeInterval: 10s
       httpMethod: POST

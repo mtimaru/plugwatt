@@ -23,7 +23,7 @@ brands), with a ready-made Grafana dashboard.
 
 ## Install
 
-    cp .env.example .env        # set GRAFANA_PASSWORD, PUID and PGID
+    cp .env.example .env && chmod 600 .env    # fill in both passwords, PUID and PGID
     docker compose up -d --build
 
 Grafana is at http://<host>:3000, user `admin`.
@@ -91,21 +91,77 @@ To stop recording a socket, set `"enabled": false` in `data/sockets.json`.
 
 ## Move to another machine
 
-Stop it first, so that two collectors don't poll the same sockets:
+On the old machine:
 
-    docker compose down
+    tools/backup.sh && docker compose down
 
-Copy the folder, including the hidden `.env` and `data/`. On the new machine set `PUID`
-and `PGID` in `.env` to the owner of `data/`, then run `docker compose up -d --build`.
-Login and sockets come along. The recorded history does not: it lives in the Docker
-volume `plugwatt_vm-data`.
+Clone this project on the new machine, copy the archive over, and run
+`tools/restore.sh <archive>`. History, dashboards, login and sockets all come along.
+If the user that owns the folder has a different ID there, adjust `PUID` and `PGID`
+in `.env` and run `docker compose up -d`.
 
 ## Collector on a separate machine
 
 On the database machine set `VM_BIND=0.0.0.0` and run
 `docker compose up -d victoriametrics grafana`. On the other one set
 `VM_URL=http://<database-host>:8428` and run `docker compose up -d --build --no-deps collector`.
-VictoriaMetrics has no login, so only do this on a network you trust.
+Use the same `VM_PASSWORD` on both. The connection is plain HTTP, so only do this on a
+network you trust.
+
+## Updates and backups
+
+    tools/update.sh             # which newer versions exist
+    tools/update.sh apply       # back up, then rebuild and restart with the latest patches
+
+Run `apply` every month or so: it picks up security fixes for the collector's base
+image (Debian and Python). Newer versions of the other parts are never installed by
+surprise; to take one:
+
+- **VictoriaMetrics or Grafana:** change the version in `compose.yml`, then run
+  `tools/update.sh apply`. Read Grafana's release notes before a new major version.
+- **Python packages:** change `collector/requirements.in`, run `tools/lock.sh` (pins every
+  package with a checksum), then `tools/update.sh apply`.
+- **This project:** `git pull`, then `tools/update.sh apply`.
+
+Backups on their own:
+
+    tools/backup.sh             # writes backups/plugwatt-<date>.tar.gz
+    tools/restore.sh <archive>  # also works on a new machine, after cloning this project
+
+A backup holds the history, Grafana's settings, the socket list, the Tuya login and `.env`,
+so it contains passwords and keys: store it as carefully as `data/`. The stack is
+stopped for a few seconds while it is written. `update.sh apply` keeps every backup it
+makes; delete old ones from `backups/` now and then.
+
+## Security
+
+What is in place:
+
+- Readings stay on your network; the collector opens no network ports.
+- The database and Grafana require passwords. Passwords and keys live only in `.env`,
+  `data/` and `backups/`, all private to your user and ignored by Git.
+- Containers run with read-only system files, no Linux privileges, and (except the
+  database) as an unprivileged user.
+- Every Python package is pinned and checked against its checksum when the image is built.
+- Grafana runs with a strict content security policy, no sign-up, no anonymous access,
+  and no sharing of snapshots outside your network.
+
+What is up to you:
+
+- **Grafana uses plain HTTP**, so the password can be read by anyone able to watch your
+  network. Keep it off the internet. For HTTPS, put a reverse proxy in front of it and
+  set `GRAFANA_BIND=127.0.0.1`.
+- **Docker bypasses most host firewalls** (ufw, firewalld) for published ports. Use
+  `GRAFANA_BIND` rather than a firewall rule to limit who can reach Grafana.
+- **Being in the `docker` group is equivalent to root** on that machine.
+- `GRAFANA_PASSWORD` is only used the first time Grafana starts. Change it later in
+  Grafana itself, or with
+  `docker compose exec grafana grafana cli admin reset-admin-password <new-password>`.
+- **Tuya's local protocol is only as strong as the socket firmware.** Anyone with a
+  socket's key, or with control of your network, can switch that socket.
+- The collector needs the host network to hear the sockets' broadcasts.
+
+To report a security problem, see [SECURITY.md](SECURITY.md).
 
 ## Metrics
 
@@ -129,6 +185,9 @@ Without Docker:
 
 The dashboard is generated: edit `tools/make_dashboard.py` and run it, or edit it in
 Grafana and export it to `grafana/dashboards/power.json`.
+
+The development environment above uses `collector/requirements.txt` as well, so it gets
+the same checked packages as the image.
 
 ## Licence
 

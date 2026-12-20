@@ -1,54 +1,80 @@
 name: plugwatt
 
+# Applied to every container: no extra privileges, read-only system files.
+x-hardening: &hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  tmpfs: [/tmp]
+  pids_limit: 256
+  restart: unless-stopped
+
 services:
   # Reads the sockets. Needs the host network to hear their broadcasts.
   collector:
+    <<: *hardening
     build: ./collector
     image: plugwatt-collector
     network_mode: host
+    depends_on: [victoriametrics]   # so it stops first and can send its last readings
     user: "${PUID:-1000}:${PGID:-1000}"
     environment:
       VM_URL: ${VM_URL:-http://127.0.0.1:8428}
+      VM_USER: plugwatt
+      VM_PASSWORD: ${VM_PASSWORD:?set VM_PASSWORD in .env}
       POLL_INTERVAL: ${POLL_INTERVAL:-10}
     volumes:
       - ./data:/data
     mem_limit: 128m
-    restart: unless-stopped
 
   # Time-series database (Prometheus compatible).
   victoriametrics:
+    <<: *hardening
     image: victoriametrics/victoria-metrics:v1.158.0
+    # Runs as root inside the container, but without any privileges (see x-hardening).
     command:
       - -storageDataPath=/storage
       - -retentionPeriod=${RETENTION:-5y}
       - -memory.allowedBytes=96MiB
       - -search.latencyOffset=2s   # show new readings right away (default 30s)
+      - -httpAuth.username=plugwatt
+      - -httpAuth.password=%{VM_PASSWORD}   # read from the environment, not visible in `ps`
+    environment:
+      VM_PASSWORD: ${VM_PASSWORD:?set VM_PASSWORD in .env}
     ports:
       - "${VM_BIND:-127.0.0.1}:8428:8428"
     volumes:
       - vm-data:/storage
     mem_limit: 256m
-    restart: unless-stopped
 
   grafana:
+    <<: *hardening
     image: grafana/grafana:13.4.0
+    depends_on: [victoriametrics]
     environment:
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:?set GRAFANA_PASSWORD in .env}
-      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /dashboards/power.json
+      GF_SECURITY_DISABLE_GRAVATAR: "true"
+      GF_SECURITY_CONTENT_SECURITY_POLICY: "true"
+      GF_SECURITY_X_XSS_PROTECTION: "false"   # obsolete header, replaced by the policy above
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_SNAPSHOTS_EXTERNAL_ENABLED: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
       GF_ANALYTICS_REPORTING_ENABLED: "false"
       GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
       GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
       GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /dashboards/power.json
       VM_DATASOURCE_URL: http://victoriametrics:8428
+      VM_PASSWORD: ${VM_PASSWORD:?set VM_PASSWORD in .env}
     ports:
-      - "${GRAFANA_PORT:-3000}:3000"
+      - "${GRAFANA_BIND:-0.0.0.0}:${GRAFANA_PORT:-3000}:3000"
     volumes:
       - grafana-data:/var/lib/grafana
       - ./grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
       - ./grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
       - ./grafana/dashboards:/dashboards:ro
     mem_limit: 512m
-    restart: unless-stopped
 
 volumes:
   vm-data:

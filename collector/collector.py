@@ -13,6 +13,7 @@ contacted by `login`, `login-dev` and `discover`, to fetch names and local keys.
   run               poll forever and push readings to VictoriaMetrics
 """
 import argparse
+import base64
 import collections
 import json
 import logging
@@ -30,6 +31,7 @@ log = logging.getLogger("collector")
 
 DATA_DIR = os.environ.get("DATA_DIR", "./data")
 VM_URL = os.environ.get("VM_URL", "http://127.0.0.1:8428").rstrip("/")
+VM_AUTH = (os.environ.get("VM_USER", "plugwatt"), os.environ.get("VM_PASSWORD", ""))
 INTERVAL = float(os.environ.get("POLL_INTERVAL", "10"))
 PUSH_INTERVAL = float(os.environ.get("PUSH_INTERVAL", "10"))
 RESCAN_INTERVAL = float(os.environ.get("RESCAN_INTERVAL", "300"))
@@ -322,7 +324,9 @@ def cmd_read(_args):
 # ---------------------------------------------------------------- daemon
 
 def esc(text):
-    return str(text).replace("\\", r"\\").replace('"', r'\"').replace("\n", " ")
+    """Label value for the Prometheus text format; names come from the cloud, so sanitize."""
+    text = "".join(ch if ch.isprintable() else " " for ch in str(text))
+    return text.replace("\\", r"\\").replace('"', r'\"')
 
 
 class Collector:
@@ -422,6 +426,9 @@ class Collector:
                 return True
             req = urllib.request.Request(f"{VM_URL}/api/v1/import/prometheus",
                                          data=("\n".join(batch) + "\n").encode())
+            if VM_AUTH[1]:
+                token = base64.b64encode(":".join(VM_AUTH).encode()).decode()
+                req.add_header("Authorization", f"Basic {token}")
             try:
                 urllib.request.urlopen(req, timeout=10).close()
             except OSError as e:

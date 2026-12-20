@@ -253,6 +253,10 @@ Grafana and export it to `grafana/dashboards/power.json`.
 The development environment above uses `collector/requirements.txt` as well, so it gets
 the same checked packages as the image.
 
+Every push and pull request runs `.github/workflows/check.yml`: linters, the package
+audit, and a start of the whole stack. Dependabot proposes version updates monthly
+and security fixes as soon as they are published.
+
 ## Licence
 
 MIT, see [LICENSE](LICENSE). Uses [tinytuya](https://github.com/jasonacox/tinytuya),

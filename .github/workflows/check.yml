@@ -1,0 +1,59 @@
+name: check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Lint
+        run: |
+          pip install --quiet shellcheck-py==0.12.0.1 ruff==0.17.8
+          shellcheck tools/*.sh
+          ruff check --select E,F,W,B,S --ignore E501,S101 collector tools
+
+      - name: Dashboard matches its generator
+        run: |
+          python3 tools/make_dashboard.py
+          git diff --exit-code grafana/dashboards
+
+      - name: Known vulnerabilities in Python packages
+        run: |
+          pip install --quiet pip-audit==2.10.1
+          pip-audit --require-hashes -r collector/requirements.txt
+
+      - name: Start the stack
+        run: |
+          cp .env.example .env
+          sed -i -e "s/^GRAFANA_PASSWORD=.*/GRAFANA_PASSWORD=$(openssl rand -hex 12)/" \
+                 -e "s/^VM_PASSWORD=.*/VM_PASSWORD=$(openssl rand -hex 12)/" \
+                 -e "s/^PUID=.*/PUID=$(id -u)/" -e "s/^PGID=.*/PGID=$(id -g)/" .env
+          docker compose up -d --build
+
+      - name: Smoke test
+        run: |
+          set -a; . ./.env; set +a
+          for _ in $(seq 40); do
+            curl -fsS http://127.0.0.1:3000/api/health >/dev/null 2>&1 && break; sleep 3
+          done
+          curl -fsS -u "admin:$GRAFANA_PASSWORD" http://127.0.0.1:3000/api/datasources/uid/vm/health | grep -q '"status":"OK"'
+          curl -fsS -u "admin:$GRAFANA_PASSWORD" http://127.0.0.1:3000/api/dashboards/uid/plugwatt >/dev/null
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8428/api/v1/query?query=up)" = 401
+          docker compose logs collector | grep -q "socket(s) active"
+          docker compose run --rm collector list
+          echo "Stack is up: Grafana, database and collector work together."
+
+      - name: Logs on failure
+        if: failure()
+        run: docker compose logs

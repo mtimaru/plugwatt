@@ -1,0 +1,17 @@
+# Proposes updates as pull requests. Security fixes come as soon as they are
+# published (enable "Dependabot security updates" in the repository settings);
+# other new versions are bundled once a month.
+version: 2
+updates:
+  - package-ecosystem: pip            # collector/requirements.in -> requirements.txt
+    directory: /collector
+    schedule: {interval: monthly}
+  - package-ecosystem: docker         # collector/Dockerfile base image
+    directory: /collector
+    schedule: {interval: monthly}
+  - package-ecosystem: docker-compose # VictoriaMetrics and Grafana versions
+    directory: /
+    schedule: {interval: monthly}
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: {interval: monthly}

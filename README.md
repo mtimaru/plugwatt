@@ -80,8 +80,8 @@ To stop recording a socket, set `"enabled": false` in `data/sockets.json`.
 
 ## Good to know
 
-- `data/` holds the local keys and your Tuya login. Anyone with a key can switch that
-  socket from your network, so keep the folder private.
+- `data/` holds the sockets' local keys and your Tuya login, and `tls/` the HTTPS key:
+  keep both private. Anyone with a socket's key can switch it from your network.
 - Pairing a socket again changes its key: run `discover` afterwards.
 - Energy is calculated from the power readings, so nothing is counted while the collector
   is off. History stored in the Tuya app is not imported.
@@ -108,6 +108,52 @@ On the database machine set `VM_BIND=0.0.0.0` and run
 Use the same `VM_PASSWORD` on both. The connection is plain HTTP, so only do this on a
 network you trust.
 
+## HTTPS
+
+Grafana can serve HTTPS itself; `tools/tls.sh` does the certificate work. Pick one way:
+
+**With your own CA** (company, home lab, or any CA your devices already trust):
+
+    tools/tls.sh csr                        # key + request for this machine's name and IP
+    tools/tls.sh csr grafana.home.lan 10.0.0.5   # or for the names you choose
+
+Send `tls/pending.csr` to the CA and ask for a TLS server certificate. Then:
+
+    tools/tls.sh import server.crt ca-chain.crt    # PEM or DER (.cer)
+    tools/tls.sh import-pfx server.pfx             # or a .pfx/.p12 with key and chain
+
+The chain file holds the intermediate certificate(s) and, if you have it, the root.
+
+**Without a CA:**
+
+    tools/tls.sh local-ca
+
+This creates a private CA that can only vouch for this machine's names (so its key is
+useless for any other site), and a certificate from it. Trust `tls/ca.crt` once on each
+device that opens Grafana, and compare the fingerprint the command prints:
+
+- Windows: double-click it > Install Certificate > Local Machine > Trusted Root
+  Certification Authorities.
+- macOS: open it in Keychain Access (System), then set it to Always Trust.
+- Linux: `sudo cp ca.crt /usr/local/share/ca-certificates/plugwatt.crt && sudo update-ca-certificates`.
+- Firefox uses its own list: Settings > Privacy & Security > Certificates > View
+  Certificates > Authorities > Import.
+- Android and iOS: install it as a CA certificate in the security settings (iOS also needs
+  it switched on under General > About > Certificate Trust Settings).
+
+**Either way:** every import is checked first (key, chain, names, expiry). Grafana is
+restarted with it, and the previous certificate is put back if Grafana does not come up.
+Grafana then serves `https://<name>:3000` with TLS 1.2 or newer, plain HTTP stops, and
+login cookies are only sent over HTTPS.
+
+    tools/tls.sh status      # certificate, names, days left (also shown by tools/update.sh)
+    tools/tls.sh disable     # back to plain HTTP; tools/tls.sh enable switches it on again
+
+Renew before it expires: for your CA, run `csr` and `import` again (the running
+certificate keeps working meanwhile); for the private CA, run `local-ca` again (devices
+keep trusting it as long as the names stay the same). For port 443 instead of 3000, set
+`GRAFANA_PORT=443` in `.env` and run `docker compose up -d`.
+
 ## Updates and backups
 
     tools/update.sh             # which newer versions exist
@@ -128,8 +174,8 @@ Backups on their own:
     tools/backup.sh             # writes backups/plugwatt-<date>.tar.gz
     tools/restore.sh <archive>  # also works on a new machine, after cloning this project
 
-A backup holds the history, Grafana's settings, the socket list, the Tuya login and `.env`,
-so it contains passwords and keys: store it as carefully as `data/`. The stack is
+A backup holds the history, Grafana's settings, the socket list, the Tuya login, the TLS
+files and `.env`, so it contains passwords and keys: store it as carefully as `data/`. The stack is
 stopped for a few seconds while it is written. `update.sh apply` keeps every backup it
 makes; delete old ones from `backups/` now and then.
 
@@ -143,14 +189,15 @@ What is in place:
 - Containers run with read-only system files, no Linux privileges, and (except the
   database) as an unprivileged user.
 - Every Python package is pinned and checked against its checksum when the image is built.
+- With HTTPS on, TLS 1.2 or newer only, and cookies limited to HTTPS. The private CA
+  can only vouch for this machine's names.
 - Grafana runs with a strict content security policy, no sign-up, no anonymous access,
   and no sharing of snapshots outside your network.
 
 What is up to you:
 
-- **Grafana uses plain HTTP**, so the password can be read by anyone able to watch your
-  network. Keep it off the internet. For HTTPS, put a reverse proxy in front of it and
-  set `GRAFANA_BIND=127.0.0.1`.
+- **Grafana uses plain HTTP until you set up [HTTPS](#https)**; until then, anyone able
+  to watch your network can read the password. Either way, keep it off the internet.
 - **Docker bypasses most host firewalls** (ufw, firewalld) for published ports. Use
   `GRAFANA_BIND` rather than a firewall rule to limit who can reach Grafana.
 - **Being in the `docker` group is equivalent to root** on that machine.

@@ -33,6 +33,9 @@ check() {
   done
   echo
   echo "Read the release notes before a new major version (first number) of Grafana."
+  if [ -f tls/server.crt ]; then
+    echo; tools/tls.sh status | grep -E "valid until|days left|Renew"
+  fi
 }
 
 apply() {
@@ -42,8 +45,9 @@ apply() {
   docker compose up -d
   echo "Waiting for the stack to come up..."
   port=$(grep -oP "^GRAFANA_PORT=\K[0-9]+" .env 2>/dev/null || echo 3000)
+  proto=$(grep -oP "^GRAFANA_PROTOCOL=\K\w+" .env 2>/dev/null || echo http)
   for _ in $(seq 30); do
-    if curl -fsS -m 3 "http://127.0.0.1:$port/api/health" >/dev/null 2>&1; then break; fi
+    if curl -fsS -m 3 -k "$proto://127.0.0.1:$port/api/health" >/dev/null 2>&1; then break; fi
     sleep 3
   done
   sleep 15

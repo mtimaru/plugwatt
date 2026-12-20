@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Restores an archive made by tools/backup.sh, replacing the current history,
-# Grafana settings, socket list, Tuya login and .env. Also works on a new machine.
+# Grafana settings, socket list, Tuya login, TLS files and .env. Also works on a new machine.
 # Usage: tools/restore.sh <archive>
 set -euo pipefail
 archive=$(realpath "${1:?usage: tools/restore.sh <archive>}")
@@ -13,6 +13,7 @@ umask 077
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 tar xzf "$archive" -C "$tmp" data env
+tar xzf "$archive" -C "$tmp" tls 2>/dev/null || mkdir -p "$tmp/tls"   # older backups have none
 
 # Put .env in place first: Compose needs it to create the containers.
 [ -f .env ] && cp -p .env "$tmp/env.before-restore"
@@ -28,7 +29,11 @@ docker run --rm -i --network none --user 0 \
     find /backup/vm-data /backup/grafana-data -mindepth 1 -delete &&
     tar xzf - --numeric-owner -C /backup vm-data grafana-data' < "$archive"
 
-rm -rf data.before-restore && mv data data.before-restore 2>/dev/null || true
+rm -rf data.before-restore tls.before-restore
+mv data data.before-restore 2>/dev/null || true
+mv tls tls.before-restore 2>/dev/null || true
 mv "$tmp/data" data
+mv "$tmp/tls" tls && chmod 750 tls
 docker compose up -d
-echo "Restored. The previous data/ folder is in data.before-restore/; delete it when all is well."
+echo "Restored. The previous data/ and tls/ are in data.before-restore/ and tls.before-restore/;"
+echo "delete them when all is well."

@@ -16,6 +16,7 @@ contacted by `login`, `login-dev` and `discover`, to fetch names and local keys.
 import argparse
 import base64
 import collections
+import getpass
 import json
 import logging
 import os
@@ -23,8 +24,8 @@ import signal
 import sys
 import threading
 import time
+import urllib.parse
 import urllib.request
-import uuid
 
 import tinytuya
 
@@ -37,6 +38,9 @@ INTERVAL = float(os.environ.get("POLL_INTERVAL", "10"))
 PUSH_INTERVAL = float(os.environ.get("PUSH_INTERVAL", "10"))
 RESCAN_INTERVAL = float(os.environ.get("RESCAN_INTERVAL", "300"))
 BUFFER_LINES = int(os.environ.get("BUFFER_LINES", "200000"))  # kept if the DB is down
+
+if urllib.parse.urlsplit(VM_URL).scheme not in ("http", "https"):
+    sys.exit(f"VM_URL must start with http:// or https://, not {VM_URL!r}")
 
 SOCKETS = os.path.join(DATA_DIR, "sockets.json")  # contains local keys: keep private
 SESSION = os.path.join(DATA_DIR, "session.json")  # Tuya login: keep private
@@ -133,10 +137,16 @@ def poll(device, layout):
 
 # ---------------------------------------------------------------- Tuya account
 
+def refuse_if_linked():
+    if os.path.exists(SESSION):
+        sys.exit("An account is already linked. Run `logout` first, so that the old login is revoked.")
+
+
 def cmd_login(args):
     import segno
     from tuya_sharing import LoginControl
 
+    refuse_if_linked()
     args.user_code = (args.user_code or input("User code from the app: ")).strip()
     control = LoginControl()
     res = control.qr_code(CLIENT_ID, SCHEMA, args.user_code)
@@ -168,6 +178,9 @@ def cmd_login(args):
 
 
 def cmd_login_dev(args):
+    refuse_if_linked()
+    # Asked for rather than taken from the command line, which ends up in shell history.
+    args.api_secret = args.api_secret or getpass.getpass("Access Secret: ")
     cloud = tinytuya.Cloud(apiRegion=args.region, apiKey=args.api_key,
                            apiSecret=args.api_secret, apiDeviceID=args.device_id)
     if cloud.error:
@@ -322,6 +335,7 @@ def cmd_discover(args):
 
 
 def cmd_add(args):
+    args.key = args.key or getpass.getpass("Local key: ")
     sockets = load(SOCKETS, {})
     where = {"ip": args.ip, "version": args.version}
     if not args.ip:
@@ -371,7 +385,7 @@ class Collector:
         self.lines = collections.deque(maxlen=BUFFER_LINES)
         self.energy = load(ENERGY, {})  # device id -> total Wh
         self.workers = {}               # device id -> (config, stop event, thread)
-        self.offline = set()
+        self.offline = set()            # energy and offline are shared with the workers: use lock
         self.last_scan = time.time()
 
     def emit(self, dev_id, name, metrics, ts):
@@ -394,22 +408,24 @@ class Collector:
                     device = connect(dev_id, cfg)
                 v = poll(device, cfg["dps"])
                 now = time.time()
-                if last is None or dev_id in self.offline:
-                    log.info("%s: online at %s, %.1f W", name, cfg["ip"], v["power"])
-                # Integrate power over time. Skip long gaps rather than guess.
-                total = self.energy.setdefault(dev_id, 0.0)
-                if last and now - last[0] <= max(60, 3 * INTERVAL):
-                    total += (v["power"] + last[1]) / 2 * (now - last[0]) / 3600
-                    self.energy[dev_id] = total
+                with self.lock:
+                    if last is None or dev_id in self.offline:
+                        log.info("%s: online at %s, %.1f W", name, cfg["ip"], v["power"])
+                    # Integrate power over time. Skip long gaps rather than guess.
+                    total = self.energy.setdefault(dev_id, 0.0)
+                    if last and now - last[0] <= max(60, 3 * INTERVAL):
+                        total += (v["power"] + last[1]) / 2 * (now - last[0]) / 3600
+                        self.energy[dev_id] = total
+                    self.offline.discard(dev_id)
                 last = (now, v["power"])
-                self.offline.discard(dev_id)
                 metrics = {METRICS[k]: x for k, x in v.items()}
                 self.emit(dev_id, name, {**metrics, "socket_energy_wh_total": total,
                                          "socket_up": 1}, now)
             except Exception as e:
-                if dev_id not in self.offline:
-                    log.warning("%s: not answering at %s: %s", name, cfg["ip"] or "-", e)
-                self.offline.add(dev_id)
+                with self.lock:
+                    if dev_id not in self.offline:
+                        log.warning("%s: not answering at %s: %s", name, cfg["ip"] or "-", e)
+                    self.offline.add(dev_id)
                 self.emit(dev_id, name, {"socket_up": 0}, time.time())
                 if device:
                     device.close()
@@ -430,7 +446,8 @@ class Collector:
                 stop.set()
                 thread.join(20)
                 del self.workers[dev_id]
-                self.offline.discard(dev_id)
+                with self.lock:
+                    self.offline.discard(dev_id)
         for dev_id, cfg in wanted.items():
             if dev_id not in self.workers:
                 stop = threading.Event()
@@ -443,7 +460,9 @@ class Collector:
         self.last_scan = time.time()
         lan, sockets = scan(), load(SOCKETS, {})
         changed = False
-        for dev_id in list(self.offline):
+        with self.lock:
+            offline = list(self.offline)
+        for dev_id in offline:
             if dev_id in lan and dev_id in sockets:
                 if any(sockets[dev_id].get(k) != x for k, x in lan[dev_id].items()):
                     log.info("%s: moved to %s", sockets[dev_id]["name"], lan[dev_id]["ip"])
@@ -459,13 +478,13 @@ class Collector:
                 batch = [self.lines[i] for i in range(min(len(self.lines), 5000))]
             if not batch:
                 return True
-            req = urllib.request.Request(f"{VM_URL}/api/v1/import/prometheus",
+            req = urllib.request.Request(f"{VM_URL}/api/v1/import/prometheus",  # noqa: S310 (scheme checked at startup)
                                          data=("\n".join(batch) + "\n").encode())
             if VM_AUTH[1]:
                 token = base64.b64encode(":".join(VM_AUTH).encode()).decode()
                 req.add_header("Authorization", f"Basic {token}")
             try:
-                urllib.request.urlopen(req, timeout=10).close()
+                urllib.request.urlopen(req, timeout=10).close()  # noqa: S310
             except OSError as e:
                 return e
             with self.lock:
@@ -492,7 +511,7 @@ class Collector:
                 log.info("database reachable again") if db_ok else \
                     log.warning("database unreachable, buffering readings: %s", result)
             if time.time() - saved >= 60:
-                save(ENERGY, dict(self.energy))
+                self.save_energy()
                 saved = time.time()
             if self.offline and time.time() - self.last_scan >= RESCAN_INTERVAL:
                 try:
@@ -503,8 +522,13 @@ class Collector:
             stop.set()
         for _, _, thread in self.workers.values():
             thread.join(6)
-        save(ENERGY, dict(self.energy))
+        self.save_energy()
         self.push()
+
+    def save_energy(self):
+        with self.lock:
+            energy = dict(self.energy)
+        save(ENERGY, energy)
 
 
 def main():
@@ -521,15 +545,16 @@ def main():
     c = sub.add_parser("login-dev", help="link through a Tuya IoT Platform project")
     c.add_argument("--region", required=True, help="data center: eu, us, cn, in, sg, ...")
     c.add_argument("--api-key", required=True, help="the project's Access ID")
-    c.add_argument("--api-secret", required=True, help="the project's Access Secret")
+    c.add_argument("--api-secret", help="the project's Access Secret (asked for if left out)")
     c.add_argument("--device-id", required=True, help="ID of any one of your devices")
     c = sub.add_parser("logout", help="revoke and delete the saved Tuya login")
     c.add_argument("--force", action="store_true", help="delete the local copy even if Tuya does not answer")
     c = sub.add_parser("discover")
     c.add_argument("--dry-run", action="store_true")
     c = sub.add_parser("add")
-    for a in ("--name", "--id", "--key"):
+    for a in ("--name", "--id"):
         c.add_argument(a, required=True)
+    c.add_argument("--key", help="the socket's local key (asked for if left out)")
     c.add_argument("--ip")
     c.add_argument("--version", default="3.3")
     for name in ("list", "read", "run"):

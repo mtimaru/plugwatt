@@ -1,5 +1,7 @@
 """Generates grafana/dashboards/power.json."""
-import json, pathlib
+import json
+import pathlib
+
 DS = {"type": "prometheus", "uid": "vm"}
 SEL = '{name=~"$socket"}'
 panels = []
@@ -11,8 +13,10 @@ def target(expr, legend="", ref="A", instant=False, **kw):
 def panel(kind, title, x, y, w, h, targets, unit=None, decimals=None, defaults=None,
           options=None, overrides=None, **extra):
     d = {"color": {"mode": "fixed", "fixedColor": "text"}, **(defaults or {})}
-    if unit: d["unit"] = unit
-    if decimals is not None: d["decimals"] = decimals
+    if unit:
+        d["unit"] = unit
+    if decimals is not None:
+        d["decimals"] = decimals
     panels.append({"id": len(panels) + 1, "type": kind, "title": title, "datasource": DS,
                    "gridPos": {"x": x, "y": y, "w": w, "h": h}, "targets": targets,
                    "fieldConfig": {"defaults": d, "overrides": overrides or []},

@@ -93,9 +93,9 @@ restart_grafana() {
   # Recreate, not just "up": Grafana reads the certificate only when it starts.
   docker compose up -d --force-recreate grafana >/dev/null 2>&1 ||
     die "could not restart Grafana; try: docker compose up -d grafana"
-  local port i served
+  local port served
   port=$(grep -oP '^GRAFANA_PORT=\K[0-9]+' .env 2>/dev/null || echo 3000)
-  for i in $(seq 30); do
+  for _ in $(seq 30); do
     if curl -fsS -m 3 -k "$1://127.0.0.1:$port/api/health" >/dev/null 2>&1; then
       if [ "$1" = https ]; then
         served=$(openssl s_client -connect "127.0.0.1:$port" </dev/null 2>/dev/null | openssl x509 -noout -fingerprint -sha256 2>/dev/null)
@@ -121,7 +121,7 @@ install_cert() {   # install_cert CERT_PEM CHAIN_PEM_OR_EMPTY KEY
   [ "$(pubkey_of_cert "$cert")" = "$(pubkey_of_key "$key")" ] ||
     die "the certificate does not belong to the key $key"
   openssl x509 -in "$cert" -noout -checkend 0 >/dev/null || die "the certificate has expired"
-  openssl x509 -in "$cert" -noout -ext subjectAltName 2>/dev/null | grep -q . ||
+  [ -n "$(openssl x509 -in "$cert" -noout -ext subjectAltName 2>/dev/null)" ] ||
     die "the certificate has no subject alternative names; browsers will reject it"
   if [ -n "$chain" ]; then
     if openssl verify -CAfile "$chain" "$cert" >/dev/null 2>&1; then

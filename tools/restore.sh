@@ -19,13 +19,14 @@ tar xzf "$archive" -C "$tmp" tls 2>/dev/null || mkdir -p "$tmp/tls"   # older ba
 [ -f .env ] && cp -p .env "$tmp/env.before-restore"
 cp "$tmp/env" .env
 project=$(docker compose config | awk '/^name:/ {print $2; exit}')
+image=$(docker compose config --format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["services"]["collector"]["image"])')
 docker compose down
 docker compose up --no-start --build   # creates the volumes on a new machine
 
 docker run --rm -i --network none --user 0 \
   -v "${project}_vm-data:/backup/vm-data" \
   -v "${project}_grafana-data:/backup/grafana-data" \
-  --entrypoint sh "${project}-collector" -c '
+  --entrypoint sh "$image" -c '
     find /backup/vm-data /backup/grafana-data -mindepth 1 -delete &&
     tar xzf - --numeric-owner -C /backup vm-data grafana-data' < "$archive"
 

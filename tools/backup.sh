@@ -7,6 +7,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 dest=${1:-backups}
 project=$(docker compose config | awk '/^name:/ {print $2; exit}')
+image=$(docker compose config --format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["services"]["collector"]["image"])')
 mkdir -p tls "$dest" && chmod 700 "$dest"
 file="$dest/$project-$(date +%Y%m%d-%H%M%S).tar.gz"
 umask 077   # the archive holds passwords and keys
@@ -21,6 +22,6 @@ docker run --rm --network none --user 0 --entrypoint tar \
   -v "$PWD/data:/backup/data:ro" \
   -v "$PWD/.env:/backup/env:ro" \
   -v "$PWD/tls:/backup/tls:ro" \
-  "${project}-collector" czf - --numeric-owner -C /backup vm-data grafana-data data tls env > "$file"
+  "$image" czf - --numeric-owner -C /backup vm-data grafana-data data tls env > "$file"
 
 echo "Backup written to $file ($(du -h "$file" | cut -f1))"

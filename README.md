@@ -24,6 +24,7 @@ brands), with a ready-made Grafana dashboard.
 ## Install
 
     cp .env.example .env && chmod 600 .env    # fill in both passwords, PUID and PGID
+    chmod 700 data && chmod 750 tls
     docker compose up -d --build
 
 Grafana is at http://<host>:3000, user `admin`.

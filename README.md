@@ -70,7 +70,18 @@ After linking, and each time you pair a new socket in the app:
     docker compose run --rm collector discover
 
 It lists every device in the account and adds those that measure power. The running
-collector picks up the changes by itself. Other commands:
+collector picks up the changes by itself.
+
+Then log out:
+
+    docker compose run --rm collector logout
+
+The saved login can control every device in your Tuya account, from anywhere, while
+collecting needs only the sockets' local keys. `logout` revokes it at Tuya, so copies in
+backups stop working too, and deletes it. Next time you pair a socket, run `login` again
+before `discover`.
+
+Other commands:
 
     docker compose run --rm collector list
     docker compose run --rm collector read      # one live reading per socket
@@ -80,8 +91,9 @@ To stop recording a socket, set `"enabled": false` in `data/sockets.json`.
 
 ## Good to know
 
-- `data/` holds the sockets' local keys and your Tuya login, and `tls/` the HTTPS key:
-  keep both private. Anyone with a socket's key can switch it from your network.
+- `data/` holds the sockets' local keys (and your Tuya login, until you log out), and
+  `tls/` the HTTPS key: keep both private. Anyone with a socket's key can switch it from
+  your network.
 - Pairing a socket again changes its key: run `discover` afterwards.
 - Energy is calculated from the power readings, so nothing is counted while the collector
   is off. History stored in the Tuya app is not imported.
@@ -183,7 +195,8 @@ makes; delete old ones from `backups/` now and then.
 
 What is in place:
 
-- Readings stay on your network; the collector opens no network ports.
+- Readings stay on your network; the collector opens no network ports, and it never uses
+  the Tuya login.
 - The database and Grafana require passwords. Passwords and keys live only in `.env`,
   `data/` and `backups/`, all private to your user and ignored by Git.
 - Containers run with read-only system files, no Linux privileges, and (except the
@@ -196,6 +209,9 @@ What is in place:
 
 What is up to you:
 
+- **Log out after adding sockets** (see [Add sockets](#add-sockets)). Only scan a Tuya QR
+  code that you started yourself: approving one starts a login for whoever made it. The
+  user code alone gives no access.
 - **Grafana uses plain HTTP until you set up [HTTPS](#https)**; until then, anyone able
   to watch your network can read the password. Either way, keep it off the internet.
 - **Docker bypasses most host firewalls** (ufw, firewalld) for published ports. Use

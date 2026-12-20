@@ -7,6 +7,7 @@ contacted by `login`, `login-dev` and `discover`, to fetch names and local keys.
 
   login [USER_CODE] link your Tuya Smart / Smart Life account with a QR code
   login-dev         or link it through a Tuya developer (IoT Platform) project
+  logout            revoke and delete the saved login (collecting keeps working)
   discover          find sockets on the LAN and add the ones that measure power
   add               add one socket by hand
   list / read       show configured sockets / take one reading from each
@@ -179,6 +180,37 @@ def cmd_login_dev(args):
     print(f"Account linked, {len(devices)} device(s) visible. Next: discover")
 
 
+def cmd_logout(args):
+    session = load(SESSION, None)
+    if not session:
+        print("No account linked: nothing to do.")
+        return
+    if session.get("type") == "iot":
+        print("Deleted the developer project credentials. They remain valid at Tuya: to revoke\n"
+              "them, reset the Access Secret in your project on iot.tuya.com.")
+    else:
+        from tuya_sharing import Manager
+        manager = Manager(CLIENT_ID, session["user_code"], session["terminal_id"],
+                          session["endpoint"], session["token"])
+        try:
+            # Same call as the library's unload(), but checked: unload() ignores HTTP errors.
+            api = manager.customer_api
+            api.refresh_access_token_if_need()
+            res = api.post("/v1.0/m/token/terminal/expire", None,
+                           {"accessToken": api.token_info.access_token,
+                            "terminalId": session["terminal_id"]})
+            if not (res and res.get("success")):
+                raise RuntimeError(f"unexpected answer: {res}")
+            print("Login revoked at Tuya: this copy, and any in backups, no longer work.")
+        except Exception as e:
+            if not args.force:
+                sys.exit(f"Tuya did not confirm the logout ({e}). Nothing deleted; try again,\n"
+                         "or use --force to delete the local copy anyway.")
+            print(f"Tuya did not confirm the logout ({e}); deleting the local copy anyway.")
+    os.remove(SESSION)
+    print("Saved login deleted. The collector keeps running; use `login` before the next `discover`.")
+
+
 def make_layout(points):
     """{dp: (status code, value description)} -> meter layout, or None without a meter."""
     layout = {}
@@ -284,6 +316,9 @@ def cmd_discover(args):
     else:
         save(SOCKETS, sockets)
         print(f"\n{len(sockets)} socket(s) configured. A running collector picks this up by itself.")
+        if cloud is not None:
+            print("Done adding sockets? `logout` removes the saved Tuya login, which can control\n"
+                  "every device in your account. Collecting does not need it.")
 
 
 def cmd_add(args):
@@ -488,6 +523,8 @@ def main():
     c.add_argument("--api-key", required=True, help="the project's Access ID")
     c.add_argument("--api-secret", required=True, help="the project's Access Secret")
     c.add_argument("--device-id", required=True, help="ID of any one of your devices")
+    c = sub.add_parser("logout", help="revoke and delete the saved Tuya login")
+    c.add_argument("--force", action="store_true", help="delete the local copy even if Tuya does not answer")
     c = sub.add_parser("discover")
     c.add_argument("--dry-run", action="store_true")
     c = sub.add_parser("add")

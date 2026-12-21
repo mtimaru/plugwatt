@@ -49,7 +49,17 @@ panel("timeseries", "Power by socket", 0, 4, 24, 10,
       "watt", 1, defaults={"color": BY_NAME, "min": 0, "custom": LINE},
       options={"legend": {**LEGEND, "calcs": ["mean", "max"]}, "tooltip": TIP})
 
-panel("timeseries", "Energy per day, last 30 days", 0, 14, 24, 9,
+SMALL_LEGEND = {**LEGEND, "placement": "bottom"}   # half-width panels: keep the plot wide
+panel("timeseries", "Voltage by socket", 0, 14, 12, 10,
+      [target(f"avg by (name) (avg_over_time(socket_voltage_volts{SEL}[$__interval]))", "{{name}}")],
+      "volt", 1, defaults={"color": BY_NAME, "custom": LINE},   # no min 0: mains sits near 230 V
+      options={"legend": {**SMALL_LEGEND, "calcs": ["min", "mean", "max"]}, "tooltip": TIP})
+panel("timeseries", "Current by socket", 12, 14, 12, 10,
+      [target(f"avg by (name) (avg_over_time(socket_current_amps{SEL}[$__interval]))", "{{name}}")],
+      "amp", None, defaults={"color": BY_NAME, "min": 0, "custom": LINE},
+      options={"legend": {**SMALL_LEGEND, "calcs": ["mean", "max"]}, "tooltip": TIP})
+
+panel("timeseries", "Energy per day, last 30 days", 0, 24, 24, 9,
       # offset -1d: label each bar with the day it covers, not the day it ended
       [target(f"sum by (name) (increase(socket_energy_wh_total{SEL}[1d] offset -1d)) / 1000", "{{name}}", interval="1d")],
       "kwatth", 2, timeFrom="now-30d/d", hideTimeOverride=True,
@@ -73,7 +83,7 @@ for i, (title, _, unit, dec) in enumerate(cols):
             "0": {"text": "No", "color": "orange"}, "1": {"text": "Yes"}}}]})
     ov.append({"matcher": {"id": "byName", "options": f"Value #{chr(65+i)}"}, "properties": props})
 ov.append({"matcher": {"id": "byName", "options": "name"}, "properties": [{"id": "displayName", "value": "Socket"}]})
-panel("table", "Sockets", 0, 23, 24, 10,
+panel("table", "Sockets", 0, 33, 24, 10,
       [target(e, ref=chr(65+i), instant=True, format="table") for i, (_, e, _, _) in enumerate(cols)],
       overrides=ov, options={"showHeader": True, "cellHeight": "sm"},
       transformations=[{"id": "merge", "options": {}},

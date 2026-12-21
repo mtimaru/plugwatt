@@ -7,7 +7,8 @@ brands), with a ready-made Grafana dashboard.
 
 - Readings come straight from the sockets over your network, every 10 seconds.
 - Power, voltage, current, on/off state, and energy calculated from them.
-- Dashboard: power now, energy today and this month, cost, energy per day, a table of all sockets.
+- Dashboard: power now, energy today and this month, cost, power, voltage and current
+  over time, energy per day, a table of all sockets.
 - New sockets are found with one command; changed IP addresses are picked up by themselves.
 - Small: about 50 MB for the collector, 65 MB for VictoriaMetrics, 300 MB for Grafana.
 

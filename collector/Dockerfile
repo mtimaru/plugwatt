@@ -1,4 +1,4 @@
-FROM python:3.14-slim
+FROM python:3.15-slim
 LABEL org.opencontainers.image.title="plugwatt collector" org.opencontainers.image.licenses="MIT"
 WORKDIR /app
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 DATA_DIR=/data

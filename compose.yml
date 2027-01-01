@@ -30,7 +30,7 @@ services:
   # Time-series database (Prometheus compatible).
   victoriametrics:
     <<: *hardening
-    image: victoriametrics/victoria-metrics:v1.158.0
+    image: victoriametrics/victoria-metrics:v1.159.0
     # Runs as root inside the container, but without any privileges (see x-hardening).
     command:
       - -storageDataPath=/storage
